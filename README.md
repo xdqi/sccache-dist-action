@@ -41,16 +41,16 @@ toolchains to the workers).
   stays tied to the coordinator going offline. See
   [Self-healing and diagnostics](#self-healing-and-diagnostics).
 - The engine binaries (`sccache` + `sccache-dist`) are built from the fork
-  [`github.com/xdqi/sccache`](https://github.com/xdqi/sccache) (branch
-  `sccache-dist-poc-tweaks`) and **downloaded at runtime** by the JS wrapper
-  from a release asset; nothing is compiled on the critical path.
+  [`xdqi/sccache` on `main`](https://github.com/xdqi/sccache/tree/main) and
+  downloaded at runtime by the JS wrapper. The `sccache-dist-poc-tweaks`
+  asset name stays the same for existing callers.
 
 ## The sccache engine
 
-The engine is upstream sccache **v0.18.0** plus a short patch series, kept as
-a linear branch on top of the upstream tag:
-[`xdqi/sccache@sccache-dist-poc-tweaks`](https://github.com/xdqi/sccache/commits/sccache-dist-poc-tweaks).
-Each patch is self-contained and its commit message carries the full rationale.
+The engine in v0.0.11 is based on upstream sccache **v0.21.0** with the
+[distributed build changes](https://github.com/xdqi/sccache/commit/8a72421d0c962cdcf8bf994e193b64e3257c6685)
+listed below. The previous v0.18.0 engine remains on the
+[`sccache-dist-poc-tweaks` branch](https://github.com/xdqi/sccache/tree/sccache-dist-poc-tweaks).
 
 | Patch | Why |
 | ----- | --- |
@@ -61,6 +61,7 @@ Each patch is self-contained and its commit message carries the full rationale.
 | Key the compiler-info cache by zig subcommand | `zig cc` and `zig c++` are the same executable; without this the first-seen subcommand's identity leaked into the other. |
 | Rewrite zig's `-x <*-cpp-output>` to the base language | zig rejects the `*-cpp-output` names; dropping them made `-x c++` on a `.c` file compile as C. |
 | Lexically simplify mid-path `..` in the dist input argv | The packager stores the input at the simplified path, so `gcc/../libgcc/foo.c` didn't exist on the server. |
+| Preserve directories traversed by relocatable GCC | GCC can find its assembler through a path containing `..` when the toolchain is unpacked on a worker. |
 | Break scheduler load ties randomly | Ties always went to the same servers in `HashMap` scan order, so one worker took most of the jobs. |
 | Scope compile argv/env/output to the `sccache_compile` log target | `SCCACHE_LOG=sccache_compile=trace` shows just the compiler invocations on a server. |
 
@@ -68,10 +69,11 @@ To build the engine yourself (the same command [`engine.yml`](.github/workflows/
 runs, producing static musl binaries):
 
 ```sh
-git clone --branch sccache-dist-poc-tweaks https://github.com/xdqi/sccache.git
+git clone https://github.com/xdqi/sccache.git
 cd sccache
+git checkout --detach 8a72421d0c962cdcf8bf994e193b64e3257c6685
 rustup target add x86_64-unknown-linux-musl   # needs musl-tools on Debian/Ubuntu
-cargo build --release --target x86_64-unknown-linux-musl --no-default-features \
+cargo build --locked --release --target x86_64-unknown-linux-musl --no-default-features \
   --features="dist-client dist-server s3 vendored-openssl"
 # -> target/x86_64-unknown-linux-musl/release/{sccache,sccache-dist}
 ```
@@ -173,7 +175,7 @@ nothing to restore.
 | `poll-interval`      | no       | `1s`                   | Worker teardown poll interval. |
 | `teardown-threshold` | no       | `5`                    | Consecutive offline reads before a worker exits. |
 | `dist-fallback`      | no       | `true`                 | Sets `SCCACHE_DIST_FALLBACK` — fall back to local compile when a job is not distributable. |
-| `sccache-ref`        | no       | `sccache-dist-poc-tweaks` | Forked sccache build/branch to download and use. |
+| `sccache-ref`        | no       | `sccache-dist-poc-tweaks` | Engine asset identifier to download from this action release. |
 | `github-token`       | no       | `${{ github.token }}`  | Token for downloading the engine release asset. |
 
 ## Outputs

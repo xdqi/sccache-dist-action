@@ -8,7 +8,7 @@ on:
     inputs:
       ref:
         description: 'fork ref to build'
-        default: 'sccache-dist-poc-tweaks'
+        default: 'main'
       release_tag:
         description: 'existing release tag to attach the engine binaries to (e.g. v0.0.5); empty = artifact only'
         default: ''
@@ -23,19 +23,24 @@ jobs:
           REF: ${{ github.event.inputs.ref }}
         run: |
           git clone --depth 1 --branch "$REF" https://github.com/xdqi/sccache.git src
-          docker run --rm -v "$PWD/src":/src -v "$PWD/out":/out -w /src rust:1-bookworm bash -c '
+          git -C src log -1 --format='Engine commit %H'
+          # Preserve the published asset names used by existing action callers.
+          asset_ref="$REF"
+          if [[ "$REF" == main ]]; then asset_ref=sccache-dist-poc-tweaks; fi
+          docker run --rm -e ASSET_REF="$asset_ref" -v "$PWD/src":/src -v "$PWD/out":/out -w /src rust:1-bookworm bash -c '
             set -e
             apt-get update >/dev/null && apt-get install -y --no-install-recommends pkg-config perl make musl-tools musl-dev >/dev/null
             rustup target add x86_64-unknown-linux-musl
-            cargo build --release --target x86_64-unknown-linux-musl --no-default-features --features="dist-client dist-server s3 vendored-openssl"
+            cargo build --locked --release --target x86_64-unknown-linux-musl --no-default-features --features="dist-client dist-server s3 vendored-openssl"
             mkdir -p /out
-            cp target/x86_64-unknown-linux-musl/release/sccache      "/out/sccache-'"$REF"'-linux-amd64"
-            cp target/x86_64-unknown-linux-musl/release/sccache-dist "/out/sccache-dist-'"$REF"'-linux-amd64"
+            for bin in sccache sccache-dist; do
+              cp "target/x86_64-unknown-linux-musl/release/$bin" "/out/$bin-$ASSET_REF-linux-amd64"
+            done
           '
           ls -la out
           # Fail loudly if the s3 backend isn't actually compiled in (the whole point
           # of the `s3` feature): the OpenDAL S3 service leaves identifiable strings.
-          if ! strings -a out/sccache-"$REF"-linux-amd64 | grep -qiE 'opendal|services-s3|amazonaws|s3\.amazonaws'; then
+          if ! strings -a out/sccache-"$asset_ref"-linux-amd64 | grep -iE 'opendal|services-s3|amazonaws|s3\.amazonaws' >/dev/null; then
             echo "::error::built sccache has no S3 backend strings — the s3 feature did not take"; exit 1
           fi
           echo "S3 backend present in engine binary ✓"

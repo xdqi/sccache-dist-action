@@ -35370,7 +35370,8 @@ function refToRange(ref) {
 // shapes — strips a leading `v`, fills missing minor/patch (so `v1.2` -> 1.2.0)
 // — which is what we want for range matching.
 function tagToSemver(tag) {
-  const c = semver.coerce(tag);
+  // Preserve the suffix so an RC cannot match a stable range or share its cache.
+  const c = semver.coerce(tag, { includePrerelease: true });
   return c ? c.version : null;
 }
 
@@ -35386,6 +35387,7 @@ function pickRelease(releases, ref) {
   const range = refToRange(ref);
   if (!range) return null;
   const matched = usable
+    .filter((r) => !r.prerelease)
     .map((r) => ({ r, v: tagToSemver(r.tag_name) }))
     .filter((x) => x.v && semver.satisfies(x.v, range, { includePrerelease: false }));
   if (matched.length === 0) return null;
