@@ -65,12 +65,13 @@ jobs:
       - name: Boot bzImage in QEMU
         working-directory: linux
         run: |
-          # Use an explicit TCG CPU and enough memory to decompress a current defconfig.
+          # The decompressor inherits GCC's default ISA. Ubuntu's amd64v3 GCC
+          # can emit BMI2 instructions that QEMU's default qemu64 CPU lacks.
           qemu-system-x86_64 --version
           sha256sum arch/x86/boot/bzImage
           set -o pipefail
-          timeout 120 qemu-system-x86_64 -accel tcg -cpu max -m 1024 -nographic -no-reboot \
-            -kernel arch/x86/boot/bzImage -append "earlycon=uart,io,0x3f8 console=ttyS0 panic=-1" 2>&1 | tee boot.log
+          timeout 120 qemu-system-x86_64 -cpu max -nographic -no-reboot \
+            -kernel arch/x86/boot/bzImage -append "console=ttyS0 panic=-1" 2>&1 | tee boot.log
           grep -q "Linux version" boot.log || { echo "no kernel banner"; exit 1; }
           # Only the expected failure to find a root filesystem or init counts.
           grep -Eq "VFS: Unable to mount root fs|No working init" boot.log \
