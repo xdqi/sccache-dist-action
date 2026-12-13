@@ -46,6 +46,9 @@ jobs:
           echo "SCCACHE_J=$SCCACHE_J workers=$SCCACHE_WORKERS_ONLINE"
           git clone --depth 1 https://github.com/torvalds/linux.git linux
           cd linux
+          git log -1 --format='Kernel commit %H'
+          gcc --version
+          sccache --version
           make x86_64_defconfig
           # The hosted runner's gcc is newer than this kernel tree expects and
           # emits warnings (e.g. -Wtautological-compare in kernel macros) that
@@ -62,20 +65,23 @@ jobs:
       - name: Boot bzImage in QEMU
         working-directory: linux
         run: |
-          # No rootfs: a successful boot runs init and panics on "no working init"
-          # / "Unable to mount root fs" — that panic IS proof the kernel booted.
-          set +e
-          timeout 120 qemu-system-x86_64 -nographic -no-reboot \
-            -kernel arch/x86/boot/bzImage -append "console=ttyS0 panic=-1" 2>&1 | tee boot.log
-          set -e
+          # Use an explicit TCG CPU and enough memory to decompress a current defconfig.
+          qemu-system-x86_64 --version
+          sha256sum arch/x86/boot/bzImage
+          set -o pipefail
+          timeout 120 qemu-system-x86_64 -accel tcg -cpu max -m 1024 -nographic -no-reboot \
+            -kernel arch/x86/boot/bzImage -append "earlycon=uart,io,0x3f8 console=ttyS0 panic=-1" 2>&1 | tee boot.log
           grep -q "Linux version" boot.log || { echo "no kernel banner"; exit 1; }
-          grep -Eq "VFS: Unable to mount root fs|No working init|Kernel panic" boot.log \
+          # Only the expected failure to find a root filesystem or init counts.
+          grep -Eq "VFS: Unable to mount root fs|No working init" boot.log \
             && echo "SMOKE-DEFCONFIG boot = PASS (kernel reached init)" \
             || { echo "banner seen but never reached init"; exit 1; }
-      - name: Upload boot log
+      - name: Upload boot log and kernel
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: defconfig-boot-log
-          path: linux/boot.log
+          path: |
+            linux/boot.log
+            linux/arch/x86/boot/bzImage
           if-no-files-found: ignore
